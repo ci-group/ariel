@@ -46,6 +46,7 @@ import argparse
 import functools
 import json
 import time
+import types
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional, Union
@@ -56,6 +57,7 @@ import matplotlib.pyplot as plt
 import mediapy as media
 import mujoco
 import numpy as np
+import optax
 from matplotlib.patches import Circle
 from brax.io import model
 from brax.training.agents.ppo import networks as ppo_networks
@@ -70,6 +72,7 @@ from ariel.body_phenotypes.robogen_lite.prebuilt_robots.insect import (
     insect_small,
     insect_n,
     insect_longspine_n,
+    insect_longleg_n,
 )
 from ariel.body_phenotypes.robogen_lite.prebuilt_robots.centipede import body_centipede_n
 
@@ -104,9 +107,11 @@ def _build_body(morphology: str, n_pairs: int):
         return insect_n(n_pairs)
     if morphology == "insect_longspine_n":
         return insect_longspine_n(n_pairs)
+    if morphology == "insect_longleg_n":
+        return insect_longleg_n(n_pairs)
     raise ValueError(
         f"unknown morphology={morphology!r}; use 'insect', 'centipede', "
-        "'insect_n' or 'insect_longspine_n'"
+        "'insect_n', 'insect_longspine_n' or 'insect_longleg_n'"
     )
 
 
@@ -153,6 +158,9 @@ def _build_insect_mj_model(
     sim_dt: float, morphology: str = "insect", n_pairs: int = 2,
     friction: float = 1.0,
     core_mass: float | None = None,
+    hinge_mass_fix: bool = False,
+    servo_kp: float | None = None,
+    servo_kv: float | None = None,
     extra_spec_fn: Any = None,
 ) -> mujoco.MjModel:
     """Compile the ariel body on a flat world, plus a visual-only target marker.
@@ -233,6 +241,26 @@ def _build_insect_mj_model(
         scale = core_mass / mj_model.body_mass[cid]
         mj_model.body_mass[cid] = core_mass
         mj_model.body_inertia[cid] *= scale
+
+    # Hinge mass double-count fix: every ARIEL hinge has a geom-less "hinge"
+    # body carrying STATOR+ROTOR mass (0.06 kg) on top of the stator (0.02)
+    # and rotor (0.04) geoms, so each hinge weighs 0.12 kg instead of 0.06.
+    # Zero the duplicate (tiny positive mass keeps the body valid).
+    if hinge_mass_fix:
+        for i in range(mj_model.nbody):
+            if mj_model.body(i).name.endswith("-hinge"):
+                mj_model.body_mass[i] = 1e-6
+                mj_model.body_inertia[i] = 1e-9
+
+    # Servo PD gain override (ARIEL default kp=1 Nm/rad, kv=0.025). The stall
+    # torque limit (forcerange, 1.47 Nm) is left unchanged, so a stiffer kp
+    # only lets the servo reach its real stall torque at smaller tracking
+    # error; with kp=1 and targets clipped to ±pi/2 it rarely can.
+    if servo_kp is not None:
+        mj_model.actuator_gainprm[:, 0] = servo_kp
+        mj_model.actuator_biasprm[:, 1] = -servo_kp
+    if servo_kv is not None:
+        mj_model.actuator_biasprm[:, 2] = -servo_kv
     return mj_model
 
 
@@ -279,6 +307,13 @@ def default_config() -> config_dict.ConfigDict:
                 # turn to face the target, which this term directly taxes.
                 head_yaw_rate=-0.1,
                 feet_air_time=1.0,
+                # Anti-drag shaping (off by default; --upright-shaping).
+                # base_height: core-height ramp in [0, 1] (legged_gym-style
+                # base_height term, as a bounded bonus). body_drag: fraction
+                # of non-foot bodies (core, spine bricks, inner leg bricks)
+                # resting on the floor.
+                base_height=0.0,
+                body_drag=0.0,
             ),
         ),
         impl="warp",
@@ -289,6 +324,21 @@ def default_config() -> config_dict.ConfigDict:
         n_pairs=2,
         friction=1.0,                                  # sliding μ (MuJoCo default); ~0.4 ≈ PLA on linoleum
         core_mass=None,                                # kg; None = ARIEL default (1 kg)
+        hinge_mass_fix=False,                          # remove the 0.06 kg/hinge double count
+        servo_kp=None,                                 # None = ARIEL default (1.0)
+        servo_kv=None,                                 # None = ARIEL default (0.025)
+        # Fixed linear whitening of the ACTOR's "state" obs (critic untouched):
+        # path to an .npz with mean (d,) and W (d, d); state -> W @ (state - mean).
+        # "" = off. A linear map before a linear policy keeps the policy class,
+        # it only changes the optimisation geometry. See make_whitening.py.
+        obs_whiten="",
+        # Base-height reward window (core z, m): 0 at/below low, 1 at/above high.
+        base_height_low=0.12,
+        base_height_high=0.22,
+        # Non-foot bodies count as dragging below these heights (body origin z).
+        drag_z_brick=0.055,                            # same as the foot-contact threshold
+        drag_z_core=0.11,                              # core lying flat sits at ~0.10
+        drag_z_hinge=0.035,                            # stator/rotor half-extent ~0.03
     )
 
 
@@ -308,6 +358,9 @@ class DirectedLocomotionInsect(mjx_env.MjxEnv):
             n_pairs=self._config.n_pairs,
             friction=self._config.friction,
             core_mass=self._config.core_mass,
+            hinge_mass_fix=self._config.hinge_mass_fix,
+            servo_kp=self._config.servo_kp,
+            servo_kv=self._config.servo_kv,
         )
         self._mjx_model = mjx_env.put_model(self._mj_model, impl=self._config.impl)
         self._init_common()
@@ -333,11 +386,32 @@ class DirectedLocomotionInsect(mjx_env.MjxEnv):
             raise ValueError(f"head_axis must be one of {list(HEAD_AXES)}")
         self._head_local = jp.array(HEAD_AXES[self._config.head_axis])
         self._half_fov = jp.deg2rad(self._config.fov_deg) / 2.0
+        self._whiten = None
+        if self._config.get("obs_whiten", ""):
+            z = np.load(self._config.obs_whiten)
+            self._whiten = (jp.asarray(z["mean"], jp.float32), jp.asarray(z["W"], jp.float32))
 
         foot_names = _discover_foot_body_names(self._mj_model)
         self._foot_body_ids = jp.array(
             [self._mj_model.body(n).id for n in foot_names]
         )
+        # Non-foot bodies for the body_drag term: the core, every brick that
+        # is not a foot (spine bricks, inner leg bricks) and every hinge part
+        # (stator/rotor) -- the latter so the policy can't kneel on its
+        # knee/hip servos with the feet in the air.
+        drag_ids, drag_z = [self._torso_body_id], [self._config.drag_z_core]
+        for i in range(self._mj_model.nbody):
+            nm = self._mj_model.body(i).name
+            if nm.endswith("-brick") and nm not in foot_names:
+                drag_ids.append(i); drag_z.append(self._config.drag_z_brick)
+            elif nm.endswith(("-stator", "-rotor")):
+                drag_ids.append(i); drag_z.append(self._config.drag_z_hinge)
+        self._drag_body_ids = jp.array(drag_ids)
+        self._n_drag_norm = float(sum(
+            1 for i in drag_ids
+            if not self._mj_model.body(i).name.endswith(("-stator", "-rotor"))
+        ))
+        self._drag_z = jp.array(drag_z)
         self._n_feet = int(self._foot_body_ids.shape[0])
         self._foot_contact_z = 0.055
 
@@ -596,7 +670,11 @@ class DirectedLocomotionInsect(mjx_env.MjxEnv):
             x = jp.nan_to_num(x, nan=0.0, posinf=10.0, neginf=-10.0)
             return jp.clip(x, -10.0, 10.0)
 
-        return {"state": _clean(state), "privileged_state": _clean(privileged)}
+        state = _clean(state)
+        if self._whiten is not None:
+            mean, W = self._whiten
+            state = _clean(W @ (state - mean))
+        return {"state": state, "privileged_state": _clean(privileged)}
 
     def _compute_rewards(
         self,
@@ -640,6 +718,17 @@ class DirectedLocomotionInsect(mjx_env.MjxEnv):
             "ang_vel_xy": jp.sum(jp.square(data.qvel[3:5])),
             "head_yaw_rate": jp.square(data.qvel[5]),
             "feet_air_time": feet_air_time_reward,
+            "base_height": jp.clip(
+                (data.xpos[self._torso_body_id, 2] - self._config.base_height_low)
+                / (self._config.base_height_high - self._config.base_height_low),
+                0.0, 1.0,
+            ),
+            # Normalised by the core+brick count (not all drag bodies), so a
+            # robot lying flat scores ~1 and kneeling on servos adds to it
+            # instead of being diluted by the many hinge parts.
+            "body_drag": jp.sum(
+                (data.xpos[self._drag_body_ids, 2] < self._drag_z).astype(jp.float32)
+            ) / self._n_drag_norm,
         }
 
 
@@ -694,9 +783,63 @@ def _env_config_from_args(args: argparse.Namespace, n_worlds: int, nacn: int, na
     cfg.target_dist_max = args.target_dist_max
     cfg.friction = args.friction
     cfg.core_mass = args.core_mass
+    cfg.hinge_mass_fix = args.hinge_mass_fix
+    cfg.servo_kp = args.servo_kp
+    cfg.servo_kv = args.servo_kv
+    if args.obs_whiten is not None:
+        cfg.obs_whiten = str(Path(args.obs_whiten).resolve())
+    if args.upright_shaping:
+        cfg.reward_config.scales.base_height = 1.0
+        cfg.reward_config.scales.body_drag = -2.0
     cfg.naconmax = n_worlds * nacn
     cfg.naccdmax = n_worlds * nacc
     return cfg
+
+
+class _OptaxWithSchedule(types.ModuleType):
+    """`optax` stand-in whose adam() ignores the float LR brax passes and
+    uses a schedule instead; every other attribute is the real optax."""
+
+    def __init__(self, schedule: Any) -> None:
+        super().__init__("optax_with_lr_schedule")
+        self._schedule = schedule
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(optax, name)
+
+    def adam(self, learning_rate: Any = None, **kw: Any) -> Any:  # noqa: ARG002
+        return optax.adam(learning_rate=self._schedule, **kw)
+
+
+def _make_lr_schedule(args: argparse.Namespace, rl_cfg: config_dict.ConfigDict) -> Any:
+    """LR schedule over the run's optimizer updates, counted the way brax 0.14
+    ppo.train loops: evals x resets x training steps x epochs x minibatches."""
+    env_step_per_training_step = (
+        rl_cfg.batch_size * rl_cfg.unroll_length * rl_cfg.num_minibatches
+        * rl_cfg.action_repeat)
+    evals = max(rl_cfg.num_evals - 1, 1)
+    resets = max(rl_cfg.num_resets_per_eval, 1)
+    steps_per_epoch = int(np.ceil(
+        rl_cfg.num_timesteps / (evals * env_step_per_training_step * resets)))
+    training_steps = evals * resets * steps_per_epoch
+    updates_per_training_step = rl_cfg.num_updates_per_batch * rl_cfg.num_minibatches
+    total = training_steps * updates_per_training_step
+    peak, final = rl_cfg.learning_rate, rl_cfg.learning_rate * args.lr_final_frac
+    if args.lr_schedule == "linear":
+        sched = optax.linear_schedule(peak, final, total)
+    elif args.lr_schedule == "cosine":
+        sched = optax.cosine_decay_schedule(peak, total, alpha=args.lr_final_frac)
+    else:
+        sched = optax.constant_schedule(peak)
+
+    def at_env_step(env_steps: int) -> float:
+        # LR in effect at this eval: updates done so far = training steps done
+        # (env_steps / env steps per training step) x updates per step.
+        return float(sched(int(env_steps // env_step_per_training_step)
+                           * updates_per_training_step))
+
+    return types.SimpleNamespace(optax_schedule=sched, total_updates=total,
+                                 at_env_step=at_env_step)
 
 
 def train(args: argparse.Namespace) -> tuple[Any, Any, Path]:
@@ -711,6 +854,8 @@ def train(args: argparse.Namespace) -> tuple[Any, Any, Path]:
     rl_cfg.num_envs = num_envs
     rl_cfg.batch_size = BATCH_RATIO * num_envs // NUM_MINIBATCHES
     rl_cfg.num_evals = args.num_evals
+    if args.lr is not None:
+        rl_cfg.learning_rate = args.lr
 
     if (args.hidden_width is None) != (args.n_hidden_layers is None):
         raise SystemExit(
@@ -747,7 +892,7 @@ def train(args: argparse.Namespace) -> tuple[Any, Any, Path]:
     eval_env = DirectedLocomotionInsect(eval_cfg)
 
     tag_bits = [args.morphology]
-    if args.morphology in ("centipede", "insect_n", "insect_longspine_n"):
+    if args.morphology in ("centipede", "insect_n", "insect_longspine_n", "insect_longleg_n"):
         tag_bits.append(f"n{args.n_pairs}")
     if args.hidden_width is not None:
         tag_bits.append(f"w{args.hidden_width}")
@@ -758,6 +903,18 @@ def train(args: argparse.Namespace) -> tuple[Any, Any, Path]:
         tag_bits.append("nogate")
     if args.core_mass is not None:
         tag_bits.append(f"core{args.core_mass:g}kg")
+    if args.hinge_mass_fix:
+        tag_bits.append("hfix")
+    if args.servo_kp is not None:
+        tag_bits.append(f"kp{args.servo_kp:g}")
+    if args.upright_shaping:
+        tag_bits.append("upright")
+    if args.obs_whiten is not None:
+        tag_bits.append("whiten")
+    if args.lr is not None:
+        tag_bits.append(f"lr{args.lr:g}")
+    if args.lr_schedule != "constant":
+        tag_bits.append(f"{args.lr_schedule[:3]}{args.lr_final_frac:g}")
     tag_bits.append(f"seed{args.seed}")
     run_tag = "_".join(tag_bits)
     out_dir = (
@@ -772,6 +929,9 @@ def train(args: argparse.Namespace) -> tuple[Any, Any, Path]:
 
     history: dict[str, list[float]] = {
         "steps": [], "reward": [], "reward_std": [], "targets_reached": [],
+        # Per-step means over the eval episode: core-height score in [0, 1]
+        # and fraction of non-foot bodies on the floor (see body_drag).
+        "base_height": [], "body_drag": [],
     }
     times = [time.monotonic()]
     snapshots: list[tuple[int, Any]] = []
@@ -786,9 +946,14 @@ def train(args: argparse.Namespace) -> tuple[Any, Any, Path]:
         history["reward"].append(reward)
         history["reward_std"].append(reward_std)
         history["targets_reached"].append(reached)
+        ep_len = float(metrics.get("eval/avg_episode_length", args.episode_length)) or 1.0
+        height = float(metrics.get("eval/episode_reward/base_height", float("nan"))) / ep_len
+        drag = float(metrics.get("eval/episode_reward/body_drag", float("nan"))) / ep_len
+        history["base_height"].append(height)
+        history["body_drag"].append(drag)
         print(
             f"[{num_steps:>10}] reward={reward:+.3f} ± {reward_std:.3f}"
-            f"  targets/ep={reached:.2f}"
+            f"  targets/ep={reached:.2f}  height={height:.2f}  drag={drag:.2f}"
             f"  elapsed={times[-1] - times[0]:7.1f}s",
             flush=True,
         )
@@ -818,6 +983,13 @@ def train(args: argparse.Namespace) -> tuple[Any, Any, Path]:
             {"params": str(restore_path), "step_offset": offset}, indent=2))
         print(f"restoring params from {restore_path} (parent ended at step {offset})")
 
+    lr_at = _make_lr_schedule(args, rl_cfg)
+    (out_dir / "lr_schedule.json").write_text(json.dumps(
+        {"schedule": args.lr_schedule, "peak_lr": rl_cfg.learning_rate,
+         "final_frac": args.lr_final_frac, "total_updates": lr_at.total_updates},
+        indent=2))
+    history["learning_rate"] = []
+
     train_fn = functools.partial(
         ppo.train,
         **train_params,
@@ -829,11 +1001,24 @@ def train(args: argparse.Namespace) -> tuple[Any, Any, Path]:
         **restore_kwargs,
     )
 
-    make_inference_fn, params, _ = train_fn(
-        environment=env,
-        eval_env=eval_env,
-        progress_fn=progress,
-    )
+    def progress_with_lr(num_steps: int, metrics: dict[str, Any]) -> None:
+        history["learning_rate"].append(lr_at.at_env_step(num_steps))
+        progress(num_steps, metrics)
+
+    # Brax 0.14 only has constant / adaptive-KL LR. For an annealed LR, swap
+    # the `optax` that brax's ppo/train.py sees for one whose adam() takes our
+    # schedule (indexed by optimizer update). Undone right after training.
+    real_optax = ppo.optax
+    if args.lr_schedule != "constant":
+        ppo.optax = _OptaxWithSchedule(lr_at.optax_schedule)
+    try:
+        make_inference_fn, params, _ = train_fn(
+            environment=env,
+            eval_env=eval_env,
+            progress_fn=progress_with_lr,
+        )
+    finally:
+        ppo.optax = real_optax
 
     if len(times) > 1:
         print(f"time to jit: {times[1] - times[0]:.1f}s")
@@ -971,7 +1156,7 @@ def _parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--morphology",
-        choices=["insect", "centipede", "insect_n", "insect_longspine_n"],
+        choices=["insect", "centipede", "insect_n", "insect_longspine_n", "insect_longleg_n"],
         default="insect",
     )
     parser.add_argument(
@@ -979,7 +1164,7 @@ def _parse_args() -> argparse.Namespace:
         type=int,
         default=2,
         help="Scaling parameter: n_pairs for centipede, n_segments for "
-        "insect_n / insect_longspine_n. Ignored for fixed-size 'insect'.",
+        "insect_n / insect_longspine_n / insect_longleg_n. Ignored for fixed-size 'insect'.",
     )
     parser.add_argument(
         "--head-axis",
@@ -1014,6 +1199,28 @@ def _parse_args() -> argparse.Namespace:
         help="Override the core module's mass in kg (ARIEL default 1.0). "
         "Inertia scales with it.",
     )
+    parser.add_argument(
+        "--hinge-mass-fix", action="store_true",
+        help="Remove the duplicated 0.06 kg 'hinge' body mass on every hinge.",
+    )
+    parser.add_argument(
+        "--servo-kp", type=float, default=None,
+        help="Servo position gain override (Nm/rad; ARIEL default 1). "
+        "Stall torque limit stays 1.47 Nm.",
+    )
+    parser.add_argument(
+        "--servo-kv", type=float, default=None,
+        help="Servo damping gain override (ARIEL default 0.025).",
+    )
+    parser.add_argument(
+        "--upright-shaping", action="store_true",
+        help="Enable the anti-drag reward terms: base_height=+1, body_drag=-2.",
+    )
+    parser.add_argument(
+        "--obs-whiten", type=str, default=None,
+        help="npz (mean, W) applied to the actor's state obs: W @ (s - mean). "
+        "Made by original_idea/make_whitening.py.",
+    )
     parser.add_argument("--target-dist-min", type=float, default=1.0)
     parser.add_argument("--target-dist-max", type=float, default=2.5)
     parser.add_argument("--num-envs", type=int, default=None)
@@ -1036,6 +1243,19 @@ def _parse_args() -> argparse.Namespace:
         "--restore-params", type=str, default=None,
         help="params.pkl of a previous run to continue training from "
         "(must match the policy/critic architecture).",
+    )
+    parser.add_argument(
+        "--lr", type=float, default=None,
+        help="Peak learning rate (default 3e-4, the grid's constant LR).",
+    )
+    parser.add_argument(
+        "--lr-schedule", choices=("constant", "linear", "cosine"), default="constant",
+        help="Anneal the LR from --lr to --lr-final-frac * --lr over the run "
+        "(per optimizer update). 'constant' keeps the grid's behaviour.",
+    )
+    parser.add_argument(
+        "--lr-final-frac", type=float, default=0.0,
+        help="Final LR as a fraction of the peak, for linear/cosine schedules.",
     )
     parser.add_argument(
         "--num-evals", type=int, default=10,

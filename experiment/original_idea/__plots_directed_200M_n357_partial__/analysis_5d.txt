@@ -1,0 +1,80 @@
+runs: 211  (MLP 180, linear 31)   seeds per n: n1:5, n2:5, n3:2, n4:5, n5:2, n6:5, n7:2, n8:5
+efficiency = -log10(env steps to reach 90% of own final)
+no convergence time (efficiency set to budget): 0 -> none
+still improving at 200M (90%-of-final reached too early, i.e. efficiency overstated): 83/211 runs; by arch: linear 12, w16 d1 17, w16 d3 17, w256 d1 8, w256 d3 12, w64 d1 10, w64 d3 7
+
+1. Spearman rank correlations (runs)
+   all runs (width undefined for linear -> MLP-only for width)
+                 efficacy efficiency      width      depth          n
+      efficacy       1.00       0.53       0.55       0.55      -0.40
+    efficiency       0.53       1.00       0.49       0.17      -0.19
+         width       0.55       0.49       1.00       0.00       0.00
+         depth       0.55       0.17       0.00       1.00      -0.01
+             n      -0.40      -0.19       0.00      -0.01       1.00
+   MLP runs only
+                 efficacy efficiency      width      depth          n
+      efficacy       1.00       0.59       0.55       0.28      -0.52
+    efficiency       0.59       1.00       0.49       0.11      -0.35
+         width       0.55       0.49       1.00       0.00       0.00
+         depth       0.28       0.11       0.00       1.00       0.00
+             n      -0.52      -0.35       0.00       0.00       1.00
+
+2. Linear models on MLP runs, standardised predictors (beta = change in outcome per 1 SD)
+   SDs: n=2.43, log2 width=1.64, depth=1.00
+   efficacy  (R² = 0.68)
+            const +4.112 ± 0.059   p=4.5e-178 ***
+                n -0.367 ± 0.059   p=6.2e-25 ***
+            width +0.389 ± 0.059   p=4.7e-27 ***
+            depth +0.196 ± 0.059   p=9e-10 ***
+          n×width +0.071 ± 0.059   p=0.02 *
+          n×depth -0.082 ± 0.059   p=0.0072 **
+      width×depth +0.036 ± 0.059   p=0.24 
+   efficiency  (R² = 0.41)
+            const -8.057 ± 0.013   p=0 ***
+                n -0.041 ± 0.013   p=1.6e-09 ***
+            width +0.054 ± 0.013   p=3e-14 ***
+            depth +0.010 ± 0.013   p=0.12 
+          n×width -0.019 ± 0.013   p=0.0046 **
+          n×depth -0.004 ± 0.013   p=0.58 
+      width×depth -0.005 ± 0.013   p=0.46 
+
+   linear policy vs mean of all MLPs, per n (efficacy / median env steps to reach 90% of own final, M)
+     n=1: linear 1.57 /   174M   MLP 4.50 /   112M   gap +2.93
+     n=2: linear 2.77 /   152M   MLP 4.35 /   102M   gap +1.57
+     n=3: linear 2.69 /   160M   MLP 4.46 /   108M   gap +1.77
+     n=4: linear 3.05 /   116M   MLP 4.35 /   108M   gap +1.31
+     n=5: linear 2.65 /   131M   MLP 4.23 /   119M   gap +1.58
+     n=6: linear 2.76 /   127M   MLP 3.89 /   131M   gap +1.13
+     n=7: linear 2.32 /   102M   MLP 3.55 /   121M   gap +1.23
+     n=8: linear 2.54 /   103M   MLP 3.40 /   133M   gap +0.87
+
+3. Variance decomposition (all runs; nested R², categorical factors; remainder = seed noise)
+     efficacy: n alone 15%, arch alone 61%, n + arch 75%, + n×arch interaction 10%  -> cells explain 85%, seed noise 15%
+   efficiency: n alone 8%, arch alone 25%, n + arch 33%, + n×arch interaction 27%  -> cells explain 60%, seed noise 40%
+
+4. Efficiency <-> efficacy coupling
+   between cells (n × arch means, 56 cells): Spearman +0.60  p=1.3e-06
+   within cells (seed residuals, 205 runs):    Spearman +0.16  p=0.023
+     n=1: across runs Spearman +0.62 (p=8.3e-05, 35 runs)
+     n=2: across runs Spearman +0.68 (p=7.4e-06, 35 runs)
+     n=3: across runs Spearman +0.66 (p=0.01, 14 runs)
+     n=4: across runs Spearman +0.42 (p=0.012, 35 runs)
+     n=5: across runs Spearman +0.18 (p=0.54, 14 runs)
+     n=6: across runs Spearman +0.34 (p=0.044, 35 runs)
+     n=7: across runs Spearman -0.69 (p=0.058, 8 runs)
+     n=8: across runs Spearman +0.29 (p=0.086, 35 runs)
+
+5. PCA of standardised (efficacy, efficiency, width, depth, n), MLP runs
+   PC1  46%  efficacy=-0.59 efficiency=-0.53 width=-0.44 depth=-0.16 n=+0.38
+   PC2  20%  efficacy=+0.12 efficiency=-0.16 width=-0.44 depth=+0.86 n=-0.18
+   PC3  20%  efficacy=-0.00 efficiency=+0.00 width=-0.50 depth=-0.41 n=-0.76
+
+6. Pareto front in (efficiency, efficacy) per n, on cell means (arch not dominated on both)
+   n=1: front = w256 d1, w256 d3             best efficacy w256 d3, fastest w256 d1
+   n=2: front = w64 d3                       best efficacy w64 d3, fastest w64 d3
+   n=3: front = w256 d1, w256 d3             best efficacy w256 d3, fastest w256 d1
+   n=4: front = w256 d3                      best efficacy w256 d3, fastest w256 d3
+   n=5: front = w256 d1, w256 d3             best efficacy w256 d3, fastest w256 d1
+   n=6: front = w256 d1, w256 d3, w64 d3     best efficacy w256 d3, fastest w256 d1
+   n=7: front = linear, w16 d3, w256 d1, w64 d3 best efficacy w256 d1, fastest linear
+   n=8: front = linear, w256 d3              best efficacy w256 d3, fastest linear

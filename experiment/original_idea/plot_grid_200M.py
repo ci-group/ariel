@@ -148,12 +148,14 @@ def plot_by_capacity(cells, ns, out):
                             textcoords="offset points")
         ax.set_xscale("log", base=2)
         ax.set_xticks(widths, [str(w) for w in widths])
-        ax.set_title(f"insect_n n={n}  ({2 * (n + 1)} legs)")
+        ks = [len(c["scores"]) for k, c in cells.items() if k[0] == n]
+        seeds = f"{max(ks)} seeds" if min(ks) == max(ks) else f"{min(ks)}-{max(ks)} seeds"
+        ax.set_title(f"insect_n n={n}  ({2 * (n + 1)} legs) · {seeds}")
         ax.set_xlabel("policy width")
         ax.grid(alpha=0.3)
     axes[0].set_ylabel(LABEL)
     axes[0].legend(fontsize=8)
-    fig.suptitle("200M steps, score = mean of last 25% of evals · bars = 95% t-CI (3 seeds) · ↑ = still improving",
+    fig.suptitle("200M steps, score = mean of last 25% of evals · bars = 95% t-CI over seeds (none for 1 seed) · ↑ = still improving",
                  fontsize=9)
     fig.tight_layout()
     fig.savefig(out, dpi=150)
@@ -174,12 +176,12 @@ def plot_curves(runs, ns, archs, out):
             ax.plot(x, Y.mean(0), color=col, lw=1.8, label=arch_name(w, d))
             ax.fill_between(x, Y.min(0), Y.max(0), color=col, alpha=0.12)
         ax.axvspan((1 - WIN) * x[-1], x[-1], color="0.85", alpha=0.5, lw=0)
-        ax.set_title(f"n={n}")
+        ax.set_title(f"n={n} · {len({r['seed'] for r in runs if r['n'] == n})} seed(s)")
         ax.set_xlabel("env steps (M)")
         ax.grid(alpha=0.3)
     axes[0].set_ylabel(LABEL)
     axes[-1].legend(fontsize=7)
-    fig.suptitle("Learning curves (mean over 3 seeds, band = min–max) · grey = scoring window", fontsize=9)
+    fig.suptitle("Learning curves (mean over seeds, band = min–max) · grey = scoring window", fontsize=9)
     fig.tight_layout()
     fig.savefig(out, dpi=150)
     plt.close(fig)
@@ -248,7 +250,7 @@ def main():
     plot_continuation(parents, conts, cells.get((1, 256, 3)), args.out_dir / "n1_linear_continuation.png")
 
     # ---- tables & tests ----
-    lines = ["cell scores: mean of evals in last 25% of 200M, 95% t-CI over 3 seeds",
+    lines = ["cell scores: mean of evals in last 25% of 200M, 95% t-CI over the seeds listed",
              f"{'n':>2} {'arch':>9} {'mean':>6} {'±CI':>6} {'sd':>5}  seeds               gain/window  flag"]
     with open(args.out_dir / "cells.csv", "w") as f:
         f.write("n,width,depth,mean,ci95,sd,seed_scores,gain_window,improving\n")

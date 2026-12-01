@@ -1,0 +1,96 @@
+== H1 trajectory: diffusion vs drift
+P1a: FAIL — 168/175 runs; PC1 0.682 vs null 0.578 (Wilcoxon p=1.2e-29)
+P1b: FAIL — 90 % (PC1 median 0.694, range 0.500–0.773)
+P1c: FAIL — 85 % (γ median 0.30, IQR 0.24–0.36)
+P1d: PASS — mean +0.019 (runs > 0: 90 %)
+  PC1-4 observed [0.682 0.148 0.06  0.032]  step-matched null [0.578 0.158 0.076 0.045]  iid null [0.608 0.152 0.068 0.038]
+  |r| of PC1-3 projection with cos(kπt/T): [0.974 0.867 0.628]
+  straightness / step-matched random-walk straightness: median 1.34 (1 = pure diffusion)
+     linear: PC1 0.578  null 0.546  γ 0.09  cos(lag≥2) -0.001
+     w16 d1: PC1 0.700  null 0.581  γ 0.25  cos(lag≥2) +0.025
+     w16 d3: PC1 0.715  null 0.580  γ 0.26  cos(lag≥2) +0.029
+     w64 d1: PC1 0.717  null 0.573  γ 0.30  cos(lag≥2) +0.028
+     w64 d3: PC1 0.707  null 0.572  γ 0.31  cos(lag≥2) +0.022
+    w256 d1: PC1 0.708  null 0.584  γ 0.37  cos(lag≥2) +0.021
+    w256 d3: PC1 0.650  null 0.608  γ 0.46  cos(lag≥2) +0.009
+
+== H2 rank of ΔW
+P2a: PASS — 100 % of 200 (median ratio 0.037)
+P2b: FAIL — slope A +0.01 ± 0.16, slope width +0.33 ± 0.09
+P2c: PASS — 100 % of 150
+       in w16   k_sig    1.5  k_sig/min dim 0.094  r90   10.7 vs shuffled   11.9
+       in w64   k_sig    3.1  k_sig/min dim 0.061  r90   25.5 vs shuffled   30.1
+       in w256  k_sig    4.8  k_sig/min dim 0.090  r90   37.4 vs shuffled   45.4
+   hidden w16   k_sig    0.5  k_sig/min dim 0.034  r90    7.7 vs shuffled    8.4
+   hidden w64   k_sig    1.2  k_sig/min dim 0.019  r90   27.3 vs shuffled   32.2
+   hidden w256  k_sig    3.8  k_sig/min dim 0.015  r90   94.2 vs shuffled  128.6
+      out w16   k_sig    0.6  k_sig/min dim 0.040  r90    9.4 vs shuffled    9.9
+      out w64   k_sig    1.0  k_sig/min dim 0.050  r90   18.2 vs shuffled   19.1
+      out w256  k_sig    1.7  k_sig/min dim 0.077  r90   23.4 vs shuffled   24.1
+  in->out w16   k_sig    1.4  k_sig/min dim 0.059  r90   19.0 vs shuffled   19.5
+  in layers: slope A +0.28 ± 0.07, slope width +0.44 ± 0.04
+  out layers: slope A +0.09 ± 0.08, slope width +0.15 ± 0.04
+
+== H7 (exploratory, post-hoc) signal + diffusion model of ΔW
+  energy fraction of ΔW in its k_sig significant directions, Σ_{i≤k_sig} σ_i² / Σ σ_i²
+       in w16   signal energy 0.322 (median 0.291)
+       in w64   signal energy 0.342 (median 0.341)
+       in w256  signal energy 0.376 (median 0.366)
+   hidden w16   signal energy 0.157 (median 0.240)
+   hidden w64   signal energy 0.162 (median 0.148)
+   hidden w256  signal energy 0.199 (median 0.177)
+      out w16   signal energy 0.140 (median 0.174)
+      out w64   signal energy 0.151 (median 0.136)
+      out w256  signal energy 0.186 (median 0.162)
+  in->out w16   signal energy 0.204 (median 0.181)
+  all layers: mean 0.225; layers with < 30 % signal energy: 69 %
+
+== H3 per-entry displacement under Adam
+P3a: FAIL — R² M_adam = -3.19, M_rel = 0 by construction, M_snr = 0.15
+P3b: PASS — κ = 0.41 ± 0.02
+  full model log δ ~ log fan_in -0.41±0.02  hidden +0.13±0.05  out -0.04±0.04  in->out +0.01±0.08  log A -0.02±0.03  depth3 -0.05±0.04
+       in: δ geo-mean 0.1638  layer straightness 0.267  rel 1.26
+   hidden: δ geo-mean 0.1705  layer straightness 0.269  rel 1.40
+      out: δ geo-mean 0.1478  layer straightness 0.227  rel 1.19
+  in->out: δ geo-mean 0.1692  layer straightness 0.224  rel 1.26
+
+== H4 heavy-tailed self-regularisation
+P4a: PASS — 100 % of 140 (α init 6.68 → final 2.60)
+P4b: FAIL — trained ≥1: 91 % (mean 2.4); init mean 0.22
+P4c: PASS — ρ = +0.84 over 475 layers
+P4d: PASS — ρ = -0.09, p_perm = 0.520 (70 seeds)
+
+== H5 actor representation rank over training (last hidden layer)
+P5a: FAIL — 10 % of 150 (init 0.966 → early 0.936 → final 0.968)
+P5b: PASS — 100 % (mean 0.1 %, max 4.3 %)
+P5c: FAIL — ρ = +0.03, p_perm = 0.771 (150 seeds)
+     w16 d1: srank/w init 1.000 early 0.983 final 1.000   dormant final 0.0 %
+     w16 d3: srank/w init 0.990 early 0.892 final 0.970   dormant final 0.0 %
+     w64 d1: srank/w init 0.966 early 0.956 final 0.973   dormant final 0.0 %
+     w64 d3: srank/w init 0.952 early 0.890 final 0.969   dormant final 0.0 %
+    w256 d1: srank/w init 0.943 early 0.948 final 0.957   dormant final 0.0 %
+    w256 d3: srank/w init 0.948 early 0.945 final 0.938   dormant final 0.6 %
+
+== H6 cross-seed convergence vs init baseline (cell means of seed pairs)
+P6a: FAIL — per width doubling -0.090 ± 0.017 (p=1.1e-10)
+P6b: FAIL — per width doubling -0.019 ± 0.006 (p=5.8e-07)
+P6c: PASS — 100 % of 15 cells (but init: 100 %; gain over init h1 +0.206, h3 +0.205)
+  CKA(last) gain over init per cell: mean +0.159; by width: w16 +0.321  w64 +0.195  w256 -0.039
+
+== pattern map
+within-cell metric ↔ score (non-linear runs; permutation p, Holm over metrics)
+  PC1                  ρ = +0.06  p_perm = 0.505  p_holm = 1.000
+  PC1 − null           ρ = +0.03  p_perm = 0.723  p_holm = 1.000
+  γ (growth)           ρ = -0.28  p_perm = 0.002  p_holm = 0.030
+  drift (cos lag≥2)    ρ = -0.03  p_perm = 0.772  p_holm = 1.000
+  straightness / null  ρ = -0.08  p_perm = 0.375  p_holm = 1.000
+  rel. change          ρ = +0.21  p_perm = 0.016  p_holm = 0.230
+  δ (geo-mean)         ρ = +0.16  p_perm = 0.079  p_holm = 0.948
+  k_sig/min dim        ρ = +0.03  p_perm = 0.781  p_holm = 1.000
+  signal energy ΔW     ρ = +0.07  p_perm = 0.444  p_holm = 1.000
+  spikes W_T           ρ = +0.11  p_perm = 0.183  p_holm = 1.000
+  eff. rank W_T        ρ = -0.13  p_perm = 0.196  p_holm = 1.000
+  feature srank        ρ = +0.03  p_perm = 0.771  p_holm = 1.000
+  srank drop           ρ = -0.09  p_perm = 0.320  p_holm = 1.000
+  action std           ρ = +0.17  p_perm = 0.054  p_holm = 0.705
+  std state-dep.       ρ = -0.16  p_perm = 0.090  p_holm = 0.994

@@ -1,0 +1,71 @@
+balanced block: n [1, 2, 4, 6, 8] × 7 archs × seeds [0, 1, 2, 3, 4] = 175 runs; efficacy = targets/ep, mean of last 25% of the run
+
+A. Two-way ANOVA (balanced, so shares do not depend on term order)
+        source   df   share  95% CI (bootstrap)        F         p  partial η²     ω²
+             n    4   13.8%   [10.1%, 19.6%]     30.1   4.5e-18        0.46   0.13
+          arch    6   58.9%   [52.1%, 62.3%]     85.5   2.5e-44        0.79   0.58
+        n×arch   24   11.2%   [ 6.6%, 21.8%]      4.1   7.1e-08        0.41   0.08
+    seed noise  140   16.1%   [ 8.5%, 22.2%] 
+   ICC (agreement of two seeds in the same cell) = 0.80
+   equal seed noise across cells? Brown-Forsythe W=1.94, p=0.004
+   noisiest cells (seed SD): n1 linear 1.23, n1 w256 d1 1.06, n1 w64 d3 0.83, n1 w16 d3 0.77   median cell SD 0.20
+   without seed noise in n1 linear: n 14.4%, arch 61.5%, n×arch 11.7%, seed noise 12.3%
+   MLP architectures only (no linear): n 31.8%, arch 40.9%, n×arch 6.2%, seed noise 21.1%
+
+B. Interaction (n×arch, 11.2% of total) split into architecture contrasts
+       contrast × n  % of interaction  straight-line in n  curved in n
+      linear vs MLP               70%                 50%          20%
+              width                6%                  6%           0%
+              depth                9%                  7%           2%
+        width×depth                8%                  1%           7%
+        rest (2 df)                7% 
+   largest cell deviations from additive (targets/ep): n1 linear -1.17, n8 linear +0.60, n1 w256 d3 +0.55, n1 w256 d1 -0.37, n6 linear +0.37
+
+C. Smooth model vs one-mean-per-cell (balanced block)
+   smooth (linear flag, log2 width, depth, width×depth, n, n², flag×n, width×n, depth×n; 10 params): R² = 0.77
+   cell means (35 params, the ceiling):                                                  R² = 0.84
+   -> smooth model captures 92% of the explainable variance
+   hold-out: fit on n ∈ {1,2,4,6,8}, predict n ∈ {3,5,7} (cell means; seeds available)
+             cell seeds  observed  smooth  per-arch line  interp.
+        n3 linear     2      2.69    2.57           2.43     2.91
+        n3 w16 d1     2      3.90    3.78           3.54     3.63
+        n3 w16 d3     2      3.76    4.21           3.96     4.04
+        n3 w64 d1     2      4.66    4.16           4.27     4.33
+        n3 w64 d3     2      4.73    4.66           4.72     4.83
+       n3 w256 d1     2      4.33    4.55           4.27     4.47
+       n3 w256 d3     2      5.34    5.12           4.90     4.79
+        n5 linear     2      2.65    2.80           2.61     2.90
+        n5 w16 d1     2      3.34    3.54           3.25     3.39
+        n5 w16 d3     2      3.78    3.83           3.54     3.63
+        n5 w64 d1     2      4.30    3.99           3.96     4.10
+        n5 w64 d3     2      4.57    4.36           4.38     4.56
+       n5 w256 d1     2      4.60    4.45           4.18     4.31
+       n5 w256 d3     2      4.79    4.88           4.57     4.74
+        n7 linear     2      2.32    2.79           2.78     2.65
+        n7 w16 d1     1      3.01    3.04           2.95     2.91
+        n7 w16 d3     1      2.94    3.20           3.11     3.09
+        n7 w64 d1     1      3.43    3.57           3.65     3.59
+        n7 w64 d3     1      3.77    3.80           4.05     4.01
+       n7 w256 d1     1      4.15    4.10           4.10     4.05
+       n7 w256 d3     1      3.99    4.40           4.23     4.23
+   RMSE  smooth: 0.25   mean error -0.04   (seed noise alone would give ≈ 0.32)
+   RMSE    line: 0.26   mean error +0.08   (seed noise alone would give ≈ 0.32)
+   RMSE  interp: 0.23   mean error -0.01   (seed noise alone would give ≈ 0.32)
+
+D. Robustness of the shares
+   budget   25M:  n 12.2%, arch 62.0%, n×arch 10.8%, seed noise 15.0%   ICC 0.82
+   budget   50M:  n 11.8%, arch 65.5%, n×arch  7.5%, seed noise 15.3%   ICC 0.81
+   budget  100M:  n 12.9%, arch 58.3%, n×arch 12.8%, seed noise 16.0%   ICC 0.80
+   budget  full:  n 13.8%, arch 58.9%, n×arch 11.2%, seed noise 16.1%   ICC 0.80
+    reward instead of targets:  n 23.0%, arch 55.2%, n×arch  8.4%, seed noise 13.5%
+              last-10% window:  n 14.0%, arch 59.3%, n×arch 11.2%, seed noise 15.6%
+
+E. Power: precision of the interaction share vs seeds per cell (parametric simulation from the
+   observed cell means and pooled seed SD; 1000 sims each). Only the width is meaningful: the
+   observed cell means already contain seed noise, so the simulated share's centre is biased up.
+    2 seeds per cell: interaction share known to ± 6.7% (95%)
+    3 seeds per cell: interaction share known to ± 5.4% (95%)
+    5 seeds per cell: interaction share known to ± 4.3% (95%)
+    8 seeds per cell: interaction share known to ± 3.2% (95%)
+   10 seeds per cell: interaction share known to ± 3.0% (95%)
+   15 seeds per cell: interaction share known to ± 2.3% (95%)

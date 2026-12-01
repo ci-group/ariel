@@ -1,0 +1,79 @@
+runs: 211  (MLP 180, linear 31)   seeds per n: n1:5, n2:5, n3:2, n4:5, n5:2, n6:5, n7:2, n8:5
+efficiency = -log10(env steps to reach 2 targets/ep)
+no convergence time (efficiency set to budget): 3 -> n1 linear s4, n1 linear s1, n1 linear s2
+
+1. Spearman rank correlations (runs)
+   all runs (width undefined for linear -> MLP-only for width)
+                 efficacy efficiency      width      depth          n
+      efficacy       1.00       0.86       0.55       0.55      -0.40
+    efficiency       0.86       1.00       0.75       0.47      -0.27
+         width       0.55       0.75       1.00       0.00       0.00
+         depth       0.55       0.47       0.00       1.00      -0.01
+             n      -0.40      -0.27       0.00      -0.01       1.00
+   MLP runs only
+                 efficacy efficiency      width      depth          n
+      efficacy       1.00       0.81       0.55       0.28      -0.52
+    efficiency       0.81       1.00       0.75       0.23      -0.37
+         width       0.55       0.75       1.00       0.00       0.00
+         depth       0.28       0.23       0.00       1.00       0.00
+             n      -0.52      -0.37       0.00       0.00       1.00
+
+2. Linear models on MLP runs, standardised predictors (beta = change in outcome per 1 SD)
+   SDs: n=2.43, log2 width=1.64, depth=1.00
+   efficacy  (R² = 0.68)
+            const +4.112 ± 0.059   p=4.5e-178 ***
+                n -0.367 ± 0.059   p=6.2e-25 ***
+            width +0.389 ± 0.059   p=4.7e-27 ***
+            depth +0.196 ± 0.059   p=9e-10 ***
+          n×width +0.071 ± 0.059   p=0.02 *
+          n×depth -0.082 ± 0.059   p=0.0072 **
+      width×depth +0.036 ± 0.059   p=0.24 
+   efficiency  (R² = 0.77)
+            const -7.647 ± 0.016   p=7.9e-323 ***
+                n -0.090 ± 0.016   p=5.8e-22 ***
+            width +0.167 ± 0.016   p=4.1e-48 ***
+            depth +0.055 ± 0.016   p=2.3e-10 ***
+          n×width -0.005 ± 0.016   p=0.58 
+          n×depth +0.011 ± 0.016   p=0.17 
+      width×depth +0.019 ± 0.016   p=0.02 *
+
+   linear policy vs mean of all MLPs, per n (efficacy / median env steps to reach 2 targets/ep, M)
+     n=1: linear 1.57 /   227M   MLP 4.50 /    39M   gap +2.93
+     n=2: linear 2.77 /    98M   MLP 4.35 /    34M   gap +1.57
+     n=3: linear 2.69 /   136M   MLP 4.46 /    36M   gap +1.77
+     n=4: linear 3.05 /    69M   MLP 4.35 /    34M   gap +1.31
+     n=5: linear 2.65 /   113M   MLP 4.23 /    38M   gap +1.58
+     n=6: linear 2.76 /    93M   MLP 3.89 /    54M   gap +1.13
+     n=7: linear 2.32 /   128M   MLP 3.55 /    55M   gap +1.23
+     n=8: linear 2.54 /    93M   MLP 3.40 /    59M   gap +0.87
+
+3. Variance decomposition (all runs; nested R², categorical factors; remainder = seed noise)
+     efficacy: n alone 15%, arch alone 61%, n + arch 75%, + n×arch interaction 10%  -> cells explain 85%, seed noise 15%
+   efficiency: n alone 9%, arch alone 68%, n + arch 77%, + n×arch interaction 11%  -> cells explain 88%, seed noise 12%
+
+4. Efficiency <-> efficacy coupling
+   between cells (n × arch means, 56 cells): Spearman +0.91  p=1.7e-22
+   within cells (seed residuals, 205 runs):    Spearman +0.44  p=5.9e-11
+     n=1: across runs Spearman +0.83 (p=7.8e-10, 35 runs)
+     n=2: across runs Spearman +0.77 (p=7e-08, 35 runs)
+     n=3: across runs Spearman +0.85 (p=9.8e-05, 14 runs)
+     n=4: across runs Spearman +0.89 (p=6.5e-13, 35 runs)
+     n=5: across runs Spearman +0.94 (p=6.9e-07, 14 runs)
+     n=6: across runs Spearman +0.85 (p=8.2e-11, 35 runs)
+     n=7: across runs Spearman +0.90 (p=0.002, 8 runs)
+     n=8: across runs Spearman +0.85 (p=1.2e-10, 35 runs)
+
+5. PCA of standardised (efficacy, efficiency, width, depth, n), MLP runs
+   PC1  53%  efficacy=-0.57 efficiency=-0.58 width=-0.45 depth=-0.18 n=+0.32
+   PC2  21%  efficacy=-0.13 efficiency=+0.12 width=+0.62 depth=-0.26 n=+0.72
+   PC3  20%  efficacy=+0.00 efficiency=-0.00 width=-0.08 depth=+0.91 n=+0.40
+
+6. Pareto front in (efficiency, efficacy) per n, on cell means (arch not dominated on both)
+   n=1: front = w256 d3                      best efficacy w256 d3, fastest w256 d3
+   n=2: front = w256 d3, w64 d3              best efficacy w64 d3, fastest w256 d3
+   n=3: front = w256 d3                      best efficacy w256 d3, fastest w256 d3
+   n=4: front = w256 d3                      best efficacy w256 d3, fastest w256 d3
+   n=5: front = w256 d3                      best efficacy w256 d3, fastest w256 d3
+   n=6: front = w256 d3                      best efficacy w256 d3, fastest w256 d3
+   n=7: front = w256 d1, w256 d3             best efficacy w256 d1, fastest w256 d3
+   n=8: front = w256 d3                      best efficacy w256 d3, fastest w256 d3

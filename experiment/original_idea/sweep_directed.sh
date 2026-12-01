@@ -87,6 +87,15 @@ done_run() {  # $1 = run-dir prefix; true if a finished run exists
     return 1
 }
 
+# CLAIM_RUNS=1: several workers (one per GPU, see experiment/cloud/) share
+# one queue. Each run is claimed with an atomic mkdir in $OUTDIR/_claims; a
+# worker skips runs another worker already claimed. Off by default, so local
+# single-GPU use is unchanged. Clear stale claims after a crash with
+# `rm -rf $OUTDIR/_claims` (launch_workers.sh does this on start).
+CLAIM_RUNS="${CLAIM_RUNS:-0}"
+CLAIM_DIR="$OUTDIR/_claims"
+[[ "$CLAIM_RUNS" == "1" ]] && mkdir -p "$CLAIM_DIR"
+
 i=0; failed=0; skipped=0
 for r in "${runs[@]}"; do
     read -r n w d s <<< "$r"
@@ -94,6 +103,11 @@ for r in "${runs[@]}"; do
     tag="insect_n_n${n}_w${w}_d${d}_seed${s}"
     if done_run "$tag"; then
         echo "----- [$i/$total] $tag already done, skipping"
+        skipped=$((skipped + 1))
+        continue
+    fi
+    if [[ "$CLAIM_RUNS" == "1" ]] && ! mkdir "$CLAIM_DIR/$tag" 2>/dev/null; then
+        echo "----- [$i/$total] $tag claimed by another worker, skipping"
         skipped=$((skipped + 1))
         continue
     fi

@@ -166,6 +166,62 @@ def insect_n(n_segments: int) -> CoreModule:
     return core
 
 
+def _add_long_leg_pair(
+    block: MODULES, start_idx: int, right_rot: float, left_rot: float,
+    knee_rot: float,
+) -> int:
+    """Attach a L/R pair of two-joint legs: hip hinge -> leg brick -> knee
+    hinge -> foot brick. Only the foot brick is named ``FB`` (foot discovery
+    matches ``-FB-brick``); the inner brick is ``LB``. ``knee_rot`` is the knee
+    hinge's rotation relative to its parent brick, mirrored for the left leg.
+    """
+    idx = start_idx
+    for side, face, hip_rot, k_rot in (("R", _R, right_rot, knee_rot),
+                                       ("L", _L, left_rot, -knee_rot)):
+        hip = HingeModule(index=idx); hip.rotate(hip_rot)
+        _attach(block, face, hip, f"{side}H")
+        lb = _attach(hip, _F, BrickModule(index=idx + 1), "LB")
+        knee = HingeModule(index=idx + 2); knee.rotate(k_rot)
+        _attach(lb, _F, knee, "KH")
+        _attach(knee, _F, BrickModule(index=idx + 3), "FB")
+        idx += 4
+    return idx
+
+
+def insect_longleg_n(n_segments: int, knee_rot: float = 0.0) -> CoreModule:
+    """:func:`insect_n` with longer legs on every pair, head pair included.
+
+    Same spine and leg-pair count as ``insect_n(n_segments)``; every leg is a
+    two-joint leg (hip -> brick -> knee -> foot) instead of hip -> foot. Leg
+    length does not depend on n.
+    Actuated joints: ``5 * n_segments + 4`` (vs ``3 * n_segments + 2``).
+    """
+    if n_segments < 0:
+        raise ValueError(f"n_segments must be >= 0, got {n_segments}")
+
+    core = CoreModule(index=0)
+    core.name = "C"
+    idx = 1
+
+    spine_bricks: list[BrickModule] = []
+    prev: MODULES = core
+    for i in range(n_segments):
+        h = HingeModule(index=idx); idx += 1
+        _attach(prev, _F, h, f"H{i}")
+        b = BrickModule(index=idx); idx += 1
+        _attach(h, _F, b, f"B{i}")
+        spine_bricks.append(b)
+        prev = b
+
+    idx = _add_long_leg_pair(core, idx, right_rot=-90, left_rot=90,
+                             knee_rot=knee_rot)
+    for block in spine_bricks:
+        idx = _add_long_leg_pair(block, idx, right_rot=90, left_rot=-90,
+                                 knee_rot=knee_rot)
+
+    return core
+
+
 def insect_longspine_n(n_segments: int) -> CoreModule:
     """Scale spine length while keeping legs only on the core and the terminal
     spine brick. Fixed leg count (4 legs, 2 pairs); the action dimension grows

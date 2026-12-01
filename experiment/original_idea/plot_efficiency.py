@@ -48,7 +48,7 @@ GPU_SHARED = (datetime(2026, 11, 17, 15, 41, 15), datetime(2026, 11, 17, 16, 45,
 ARCHS = [(16, 0), (16, 1), (16, 3), (64, 1), (64, 3), (256, 1), (256, 3)]
 
 
-def load(data_dir):
+def load(data_dir, key=KEY):
     runs = []
     for sub in sorted(data_dir.iterdir()):
         m = RUN_RE.match(sub.name)
@@ -58,8 +58,8 @@ def load(data_dir):
         n, w, d, s = (int(x) for x in m.groups())
         h = __import__("json").loads(hist.read_text())
         log = data_dir / "_logs" / f"insect_n_n{n}_w{w}_d{d}_seed{s}.log"
-        el = [float(mm.group(2)) for line in log.read_text().splitlines()
-              if (mm := LINE_RE.match(line))]
+        el = ([float(mm.group(2)) for line in log.read_text().splitlines()
+               if (mm := LINE_RE.match(line))] if log.exists() else [])  # long-horizon re-evals have no logs
         start = datetime.strptime(sub.name.rsplit("-", 2)[-2] + sub.name.rsplit("-", 1)[-1], "%Y%m%d%H%M%S")
         end = start.timestamp() + (el[-1] if el else 0)
         shared = start < GPU_SHARED[1] and end > GPU_SHARED[0].timestamp()
@@ -67,7 +67,7 @@ def load(data_dir):
             "n": n, "w": w, "d": d, "seed": s,
             "steps": np.asarray(h["steps"], float),
             "reward": np.asarray(h["reward"], float),
-            KEY: np.asarray(h[KEY], float),
+            KEY: np.asarray(h[key], float),
             "elapsed": np.asarray(el, float),
             "gpu_shared": shared,
         }, N_EVALS) | {"elapsed": np.asarray(el[:N_EVALS], float)})
@@ -105,7 +105,7 @@ def per_run(r, thr):
             "steps_conv": t_conv, "wall_conv": w_conv,
             "improving": bool(gain > max(TOL_REL * final, TOL_ABS)),
             "gpu_shared": r["gpu_shared"],
-            "wall_total": float(r["elapsed"][-1]) if not r["gpu_shared"] else np.nan}
+            "wall_total": float(r["elapsed"][-1]) if len(r["elapsed"]) and not r["gpu_shared"] else np.nan}
 
 
 def summarise(vals):
@@ -113,6 +113,13 @@ def summarise(vals):
     if not len(v):
         return np.nan, np.nan, 0
     return float(v.mean()), (t_ci_half(v) if len(v) > 1 else np.nan), len(v)
+
+
+def seed_label(cells, n):
+    """'5 seeds' when every architecture at n has the same count, else '1-2 seeds'."""
+    ks = [len(v) for k, v in cells.items() if k[0] == n]
+    lo, hi = min(ks), max(ks)
+    return f"{hi} seed{'s' * (hi != 1)}" if lo == hi else f"{lo}-{hi} seeds"
 
 
 def colours():
@@ -145,12 +152,26 @@ def scatter_panel(ax, cells, n, xkey, xscale, xmax, col):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--threshold", type=float, default=2.0)
-    ap.add_argument("--out-dir", type=Path, default=HERE / "__plots_directed_200M__")
+    ap.add_argument("--out-dir", type=Path, default=None,
+                    help="default: __plots_directed_200M__ (train) or __plots_long_horizon_<S>__")
+    ap.add_argument("--source", default="train",
+                    help="'train' = training curves (10 s episodes); 'long30s' etc. = re-scored "
+                         "curves from eval_long_horizon.py")
+    ap.add_argument("--key", default=KEY,
+                    help="long-horizon curve to use: targets_reached (per 10 s, whole episode), "
+                         "targets_steady (per 10 s after the first 10 s), targets_first10")
     args = ap.parse_args()
-    args.out_dir.mkdir(exist_ok=True)
+    if args.out_dir is None:
+        args.out_dir = HERE / ("__plots_directed_200M__" if args.source == "train"
+                               else f"__plots_long_horizon_{args.source.removeprefix('long')}__"
+                               + ("" if args.key == KEY else f"/{args.key}"))
+    args.out_dir.mkdir(parents=True, exist_ok=True)
     thr = args.threshold
 
-    runs = load(DATA / "directed_capacity_sweep_200M") + load(DATA / "directed_capacity_sweep_linear300M")
+    if args.source == "train":
+        runs = load(DATA / "directed_capacity_sweep_200M") + load(DATA / "directed_capacity_sweep_linear300M")
+    else:
+        runs = load(DATA / f"directed_capacity_sweep_200M_{args.source}", args.key)
     cells = defaultdict(list)
     for r in runs:
         cells[(r["n"], r["w"], r["d"])].append(per_run(r, thr) | {"seed": r["seed"]})
@@ -160,11 +181,11 @@ def main():
     wall_max = np.nanmax([x["wall_total"] for v in cells.values() for x in v])
 
     # ---- figure 1: efficiency (steps, wall-clock) vs efficacy ----
-    fig, axes = plt.subplots(2, len(ns), figsize=(4.3 * len(ns), 7.6), sharey=True)
+    fig, axes = plt.subplots(2, len(ns), figsize=(4.3 * len(ns), 7.6), sharey=True, squeeze=False)
     for j, n in enumerate(ns):
         scatter_panel(axes[0, j], cells, n, "steps_thr", 1e-6, budget / 1e6, col)
         scatter_panel(axes[1, j], cells, n, "wall_thr", 1 / 60, wall_max / 60, col)
-        axes[0, j].set_title(f"n={n}  ({2 * (n + 1)} legs)")
+        axes[0, j].set_title(f"n={n}  ({2 * (n + 1)} legs) · {seed_label(cells, n)}")
         axes[0, j].set_xlabel(f"env steps to reach {thr:g} targets/ep (M)")
         axes[1, j].set_xlabel(f"wall-clock to reach {thr:g} targets/ep (min)")
         dropped = [f"{arch_name(*k[1:])} ×{sum(r['gpu_shared'] for r in v)}" for k, v in cells.items()
@@ -179,14 +200,15 @@ def main():
     handles.append(Line2D([], [], color="0.4", marker="o", mfc="none", ls="none",
                           label="never reached (at right edge)"))
     fig.legend(handles=handles, loc="lower center", ncol=len(handles), fontsize=8, frameon=False)
-    fig.suptitle("Efficiency vs efficacy · top-left is better · one point per run (3 seeds per architecture)",
+    fig.suptitle("Efficiency vs efficacy · top-left is better · one point per run (seeds per architecture in panel titles)",
                  fontsize=9)
     fig.tight_layout(rect=(0, 0.04, 1, 0.97))
     fig.savefig(args.out_dir / "efficiency_vs_efficacy.png", dpi=150)
     plt.close(fig)
 
     # ---- figure 2: anytime (AUC) vs final ----
-    fig, axes = plt.subplots(1, len(ns), figsize=(4.3 * len(ns), 4.0), sharex=True, sharey=True)
+    fig, axes = plt.subplots(1, len(ns), figsize=(4.3 * len(ns), 4.0), sharex=True, sharey=True, squeeze=False)
+    axes = axes[0]
     for ax, n in zip(axes, ns):
         for a in ARCHS:
             rs = cells.get((n,) + a)
@@ -197,7 +219,7 @@ def main():
             ax.scatter(xs, ys, color=col[a], marker=marker(a), s=45, edgecolors="k", linewidths=0.5)
         lim = [0, 6]
         ax.plot(lim, lim, color="0.7", ls="--", lw=0.8)
-        ax.set_title(f"n={n}")
+        ax.set_title(f"n={n} · {seed_label(cells, n)}")
         ax.set_xlabel("mean targets/ep over all 200M (learning-curve area)")
         ax.grid(alpha=0.3)
     axes[0].set_ylabel("final targets / episode")
@@ -257,7 +279,8 @@ def main():
     (args.out_dir / "convergence.txt").write_text(ctext + "\n")
     print("\n" + ctext)
 
-    fig, axes = plt.subplots(1, len(ns), figsize=(4.3 * len(ns), 4.0), sharex=True, sharey=True)
+    fig, axes = plt.subplots(1, len(ns), figsize=(4.3 * len(ns), 4.0), sharex=True, sharey=True, squeeze=False)
+    axes = axes[0]
     for ax, n in zip(axes, ns):
         for a in ARCHS:
             rs = cells.get((n,) + a, [])
@@ -265,13 +288,13 @@ def main():
                 ax.scatter(np.nanmean([r["steps_conv"] for r in rs]) / 1e6,
                            np.mean([r["final"] for r in rs]), marker=marker(a), s=80,
                            color=col[a], edgecolors="k", linewidths=0.6)
-        ax.set_title(f"n={n}  ({2 * (n + 1)} legs)")
+        ax.set_title(f"n={n}  ({2 * (n + 1)} legs) · {seed_label(cells, n)}")
         ax.set_xlabel(f"env steps to reach {CONV_FRAC:.0%} of own final (M)")
         ax.grid(alpha=0.3)
     axes[0].set_ylabel("final targets / episode")
     fig.legend(handles=handles[:-1], loc="lower center", ncol=len(ARCHS), fontsize=8, frameon=False)
     fig.suptitle(f"Time to convergence ({CONV_FRAC:.0%} of each run's own final) vs final performance · "
-                 "mean of 3 seeds per architecture · top-left is better", fontsize=9)
+                 "mean over seeds per architecture · top-left is better", fontsize=9)
     fig.tight_layout(rect=(0, 0.06, 1, 0.95))
     fig.savefig(args.out_dir / "convergence_vs_final.png", dpi=150)
     plt.close(fig)
@@ -304,7 +327,7 @@ def plot_conv_spread(cells, ns, col, handles, out):
                 cx += list(xs); cy += list(ys)
         sd_x.append(np.std(cx, ddof=1)); sd_y.append(np.std(cy, ddof=1))
         n_arch = sum(1 for a in ARCHS if have(n, a))
-        ax.set_title(f"n={n}  SD steps={sd_x[-1]:.0f}M  SD final={sd_y[-1]:.2f}"
+        ax.set_title(f"n={n} ({seed_label(cells, n)})  SD steps={sd_x[-1]:.0f}M  SD final={sd_y[-1]:.2f}"
                      + ("" if n_arch == len(ARCHS) else f"\n{n_arch}/{len(ARCHS)} archs so far"), fontsize=9)
         ax.set_xlabel(f"env steps to {CONV_FRAC:.0%} of own final (M)")
         ax.grid(alpha=0.3)

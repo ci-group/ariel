@@ -1,0 +1,72 @@
+sanity: eval score of final snapshot vs training score: Spearman ρ = 0.995, mean 3.95 vs 3.87
+
+paired change in targets/episode (averaged − final), mean ± 95% CI over runs
+  stochastic actions (sweep metric)
+       linear d25: -0.018 ± 0.029   (better in  36%, rel -0.7 %)
+       linear d50: -0.235 ± 0.070   (better in   4%, rel -9.1 %)
+       w16 d1 d25: -0.102 ± 0.056   (better in  28%, rel -3.0 %)
+       w16 d1 d50: -0.393 ± 0.131   (better in   4%, rel -11.3 %)
+       w16 d3 d25: -0.041 ± 0.028   (better in  40%, rel -1.1 %)
+       w16 d3 d50: -0.257 ± 0.065   (better in   0%, rel -6.8 %)
+       w64 d1 d25: -0.046 ± 0.038   (better in  40%, rel -1.1 %)
+       w64 d1 d50: -0.258 ± 0.077   (better in   0%, rel -6.2 %)
+       w64 d3 d25: +0.013 ± 0.025   (better in  44%, rel +0.3 %)
+       w64 d3 d50: -0.083 ± 0.036   (better in  20%, rel -1.8 %)
+      w256 d1 d25: +0.011 ± 0.030   (better in  60%, rel +0.2 %)
+      w256 d1 d50: -0.115 ± 0.057   (better in  20%, rel -2.7 %)
+      w256 d3 d25: +0.058 ± 0.026   (better in  80%, rel +1.2 %)
+      w256 d3 d50: -0.054 ± 0.043   (better in  32%, rel -1.1 %)
+          ALL d25: -0.018  t-test p=1.4e-02  Wilcoxon p=6.8e-02  better in 47%
+          ALL d50: -0.199  t-test p=2.8e-26  Wilcoxon p=1.8e-26  better in 11%
+  deterministic actions
+       linear d25: -0.006 ± 0.040   (better in  40%, rel -0.2 %)
+       linear d50: -0.120 ± 0.092   (better in  20%, rel -3.8 %)
+       w16 d1 d25: -0.096 ± 0.057   (better in  12%, rel -2.3 %)
+       w16 d1 d50: -0.324 ± 0.109   (better in   8%, rel -7.9 %)
+       w16 d3 d25: -0.087 ± 0.036   (better in  12%, rel -1.9 %)
+       w16 d3 d50: -0.277 ± 0.077   (better in   0%, rel -6.2 %)
+       w64 d1 d25: -0.067 ± 0.038   (better in  20%, rel -1.4 %)
+       w64 d1 d50: -0.235 ± 0.080   (better in   0%, rel -4.8 %)
+       w64 d3 d25: -0.035 ± 0.030   (better in  28%, rel -0.6 %)
+       w64 d3 d50: -0.127 ± 0.043   (better in   0%, rel -2.4 %)
+      w256 d1 d25: -0.016 ± 0.024   (better in  44%, rel -0.3 %)
+      w256 d1 d50: -0.123 ± 0.040   (better in   4%, rel -2.4 %)
+      w256 d3 d25: -0.029 ± 0.024   (better in  32%, rel -0.5 %)
+      w256 d3 d50: -0.138 ± 0.034   (better in   8%, rel -2.5 %)
+          ALL d25: -0.048  t-test p=2.7e-10  Wilcoxon p=1.1e-10  better in 27%
+          ALL d50: -0.192  t-test p=2.2e-28  Wilcoxon p=2.6e-27  better in 6%
+
+A1: FAIL — mean Δ = -0.018 targets/ep (p=1.4e-02); better in 47% of runs; cell means > 0 in 43% of 35 cells (Wilcoxon p=1.0e-01)
+A2: PASS — linear -0.018 vs MLP -0.018 (Mann–Whitney p=4.7e-01); passes on the letter only, difference not significant: treat as no effect
+A3: FAIL — ρ = -0.33, p_perm = 0.000 (175 seeds)
+A4: PASS — Δ50 -0.199 vs Δ25 -0.018 (paired Wilcoxon p=4.8e-30)
+
+exploratory control (not pre-registered): Δ vs the lag cost implied by the learning-curve trend
+  avg25: mean Δ -0.018, mean lag cost -0.093, Δ − lag +0.075 (t-test p=5.2e-23; > 0 in 79%); Spearman(Δ, lag) = +0.35
+         linear: Δ − lag +0.046 ± 0.030
+         w16 d1: Δ − lag +0.015 ± 0.041
+         w16 d3: Δ − lag +0.072 ± 0.033
+         w64 d1: Δ − lag +0.063 ± 0.030
+         w64 d3: Δ − lag +0.090 ± 0.031
+        w256 d1: Δ − lag +0.079 ± 0.026
+        w256 d3: Δ − lag +0.161 ± 0.030
+  avg50: mean Δ -0.199, mean lag cost -0.239, Δ − lag +0.040 (t-test p=1.1e-04; > 0 in 71%); Spearman(Δ, lag) = +0.71
+         linear: Δ − lag -0.038 ± 0.060
+         w16 d1: Δ − lag -0.067 ± 0.075
+         w16 d3: Δ − lag +0.043 ± 0.040
+         w64 d1: Δ − lag +0.013 ± 0.038
+         w64 d3: Δ − lag +0.112 ± 0.031
+        w256 d1: Δ − lag +0.063 ± 0.034
+        w256 d3: Δ − lag +0.155 ± 0.032
+  does late weight growth γ mean 'still improving'? Spearman(γ, lag25) = -0.10 (p=1.8e-01; more negative lag = steeper late improvement)
+A5: FAIL — 63 % of 475 layers; mean 0.221 → 0.231; k_sig 1.97 → 2.09
+A6: PASS — 0.354 → 0.365; higher in 83% of 35 cells (Wilcoxon p=1.6e-05)
+
+signal energy of ΔW by architecture (final → avg25)
+     linear: 0.200 → 0.193
+     w16 d1: 0.173 → 0.183
+     w16 d3: 0.208 → 0.224
+     w64 d1: 0.220 → 0.219
+     w64 d3: 0.220 → 0.227
+    w256 d1: 0.276 → 0.292
+    w256 d3: 0.239 → 0.251
