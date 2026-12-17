@@ -17,6 +17,7 @@
 --- -->
 
 ## Documentation
+
 [ARIEL main documentation page](https://ci-group.github.io/ariel/)
 
 ## Quickstart
@@ -53,27 +54,58 @@ From here, see [`examples/`](examples/) for adding controllers, defining fitness
 - **MuJoCo** ≥ 3.3.6
 - **[uv](https://docs.astral.sh/uv/)** for environment and dependency management
 
-All Python dependencies are declared in [`pyproject.toml`](pyproject.toml) and are installed automatically by `uv sync`.
+All Python dependencies are declared in [`pyproject.toml`](pyproject.toml) and are installed by `uv sync` (see [Installation and Running](#installation-and-running) for the CPU / GPU options).
 
 ## Installation and Running
 
 This project uses [uv](https://docs.astral.sh/uv/).
 
 To run the code examples, please do:
+
 1. Clone the repository
+
 ```bash
 git clone https://github.com/ci-group/ariel.git
 cd ariel
 ```
+
 2. Create a uv virtual environment inside the repository folder
+
 ```bash
   uv venv
 ```
+
 3. Sync the virtual environment with the requirements
+
 ```bash
 uv sync
 ```
+
+This installs everything ARIEL needs, with the CPU build of PyTorch. It works on any machine (Linux, Windows, and Apple Silicon Macs) and keeps the environment small (~3 GB), because it skips the NVIDIA CUDA libraries.
+
+> **Apple Silicon (M1/M2/M3/…) users:** plain `uv sync` is all you need. It installs the native macOS PyTorch build, which still supports the Mac GPU through `torch.device("mps")`.
+> Intel Macs are not supported, as PyTorch ≥ 2.8 no longer ships wheels for them.
+
+<details>
+<summary><b>Optional: NVIDIA GPU support</b></summary>
+
+If you have an NVIDIA GPU and want CUDA-accelerated PyTorch plus GPU-batched simulation with MuJoCo MJX/Warp, swap the default `cpu` group for the `gpu` group:
+
+```bash
+uv sync --no-group cpu --group gpu
+```
+
+The two groups can't be installed together. Because `uv run` re-syncs with the default (CPU) group, either pass the same flags to it (`uv run --no-group cpu --group gpu ...`) or set them once in your shell:
+
+```bash
+export UV_NO_GROUP=cpu
+uv run --group gpu examples/re_book/1_brain_evolution.py
+```
+
+</details>
+
 4. Run an example, in this case, brain evolution (aka learning) using:
+
 ```bash
 uv run examples/re_book/1_brain_evolution.py
 ```
@@ -137,6 +169,7 @@ The [`examples/`](examples/) folder is the best entry point for learning the fra
 ARIEL has two official publications, at the ALIFE 2026 conference and at the PPSN 2026 conference.
 
 ### ALIFE 2026
+
 ```bibtex
 @proceedings{10.1162/ISAL.a.962,
     author = {Di Matteo, Jacopo Michele and Grigoriadis, Ioannis and Richárd Ferencz, Áron and Schwarzenbach, Lilly and Eiben, A.E.},
@@ -155,6 +188,7 @@ ARIEL has two official publications, at the ALIFE 2026 conference and at the PPS
 ```
 
 ### PPSN 2026
+
 ```bibtex
 @InProceedings{10.1007/978-3-032-36226-1_36,
     author="Grigoriadis, Ioannis and Schwarzenbach, Lilly and Ferencz, {\'A}ron Rich{\'a}rd and di Matteo, Jacopo Michele",
