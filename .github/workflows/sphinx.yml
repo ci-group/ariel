@@ -1,6 +1,9 @@
 name: "Sphinx: Render docs"
 
-on: push
+on:
+  push:
+    paths:
+      - "docs/**"
 
 jobs:
   build:
@@ -27,7 +30,7 @@ jobs:
       run: uv venv
 
     - name: Install Dependencies
-      run: uv sync --all-groups
+      run: uv sync --group docs
 
     - name: Install pandoc
       run: sudo apt-get install -y pandoc
